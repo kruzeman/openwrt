@@ -41,6 +41,41 @@ case "$board" in
 		[ "$PHYNBR" = "1" ] && \
 			macaddr_add $lan_mac_addr 8 > /sys${DEVPATH}/macaddress
 		;;
+	cudy,m1800)
+		# The vendor addresses live at MT_EE_MAC_ADDR (0x4) and
+		# MT_EE_MAC_ADDR2 (0xa).  A single MT7915 drives both bands, and
+		# the driver only derives a second address when the second entry
+		# is invalid, so identical entries would leave both phys with the
+		# same BSSID.  Take the vendor assignment when it is usable and
+		# fall back to a derived pair otherwise.
+		e0=$(mtd_get_mac_binary factory 0x4)
+		e1=$(mtd_get_mac_binary factory 0xa)
+		case "$e0" in
+			""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff) e0="";;
+		esac
+		case "$e1" in
+			""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff) e1="";;
+		esac
+		[ -n "$e0" ] || e0=$(cat /sys/class/net/eth0/address 2>/dev/null)
+		case "$e0" in
+			""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff) exit 0;;
+		esac
+
+		if [ -n "$e1" ] && [ "$e1" != "$e0" ]; then
+			mac=$e0
+			[ "$PHYNBR" = "1" ] && mac=$e1
+		else
+			# Derive both from the base: locally administered, unicast,
+			# last octet stepped by 2 and 4 so neither phy collides with
+			# the wired base (+0), the WAN (+1) or each other.
+			octet=$(( (0x${e0%%:*} | 0x02) & 0xfe ))
+			middle=${e0#*:}; middle=${middle%:*}
+			last=$((0x${e0##*:}))
+			mac=$(printf "%02x:%s:%02x" "$octet" "$middle" \
+				$(( (last + 2 + 2 * ${PHYNBR:-0}) & 0xff )))
+		fi
+		echo "$mac" > /sys${DEVPATH}/macaddress
+		;;
 	cudy,x6-v1|\
 	cudy,x6-v2)
 		hw_mac_addr="$(mtd_get_mac_binary bdinfo 0xde00)"

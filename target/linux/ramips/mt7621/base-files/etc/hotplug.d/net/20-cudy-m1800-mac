@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+# Cudy M1800: 32 MB units keep the base MAC in bdinfo@0xde00, while on the
+# 16 MB revision that partition is past the end of the chip and the DTS
+# takes the address from factory@0x4 instead.  Restore the legacy bdinfo
+# source whenever that partition is really present, so existing 32 MB
+# boards keep their stock LAN/WAN MACs; on 16 MB units this is a no-op.
+#
+# The DT only proves the two sources agree on boards where both exist, so
+# the old source wins when it is available.
+
+[ "$ACTION" = "add" ] || exit 0
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "cudy,m1800" ] || exit 0
+
+case "$INTERFACE" in
+eth0) offset=1 ;;
+lan) offset=0 ;;
+*) exit 0 ;;
+esac
+
+. /lib/functions/system.sh
+
+mac=$(mtd_get_mac_binary bdinfo 0xde00)
+[ -n "$mac" ] || exit 0
+
+printf "%s:%02x" "${mac%:*}" $(( (0x${mac##*:} + offset) & 0xff )) \
+	> "/sys/class/net/$INTERFACE/address"
